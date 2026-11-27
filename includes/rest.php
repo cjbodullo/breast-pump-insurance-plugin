@@ -225,6 +225,8 @@ function bbgc_retailer_label($code)
         'london_drugs' => 'London Drugs',
         'best_buy' => 'Best Buy',
         'other_retailer' => 'Other',
+        'babies_r_us' => 'Babies R Us',
+        'brand_website' => 'Brand website',
         // Legacy codes kept for older saved responses.
         'baby_specialty' => 'Baby specialty store',
         'pharmacy_medical' => 'Pharmacy / medical supply store',
@@ -249,6 +251,21 @@ function bbgc_timing_label($code)
     return isset($map[$code]) ? $map[$code] : '';
 }
 
+function bbgc_group_plan_labels()
+{
+    return ['yes' => 'Yes', 'no' => 'No'];
+}
+
+function bbgc_pump_type_labels()
+{
+    return [
+        'manual' => 'Manual breast pump',
+        'single_electric' => 'Single electric breast pump',
+        'double_electric' => 'Double electric breast pump',
+        'wearable' => 'Wearable hands-free breast pump',
+    ];
+}
+
 function bbgc_response_payload($response, $brands)
 {
     global $wpdb;
@@ -263,6 +280,8 @@ function bbgc_response_payload($response, $brands)
         'rowVersion' => (int) $response->row_version,
         'coverage' => $response->coverage_status,
         'email' => isset($response->email) ? (string) $response->email : '',
+        'groupPlan' => isset($response->group_plan) ? (string) $response->group_plan : '',
+        'pumpType' => isset($response->pump_type) ? (string) $response->pump_type : '',
         'amount' => $response->amount_cad === null ? '' : (string) $response->amount_cad,
         'noAmount' => (bool) $response->amount_not_found,
         'percent' => $response->reimbursement_percent === null ? '' : (string) $response->reimbursement_percent,
@@ -595,9 +614,21 @@ function bbgc_validate_response($journey, $params, $isUpdate)
     $comment = isset($params['comment']) ? sanitize_textarea_field($params['comment']) : '';
     $otherBrand = isset($params['otherBrand']) ? sanitize_text_field($params['otherBrand']) : '';
     $otherRetailer = isset($params['otherRetailer']) ? sanitize_text_field($params['otherRetailer']) : '';
+    // Optional: only the benefit guide asks these on step 1.
+    $groupPlan = isset($params['groupPlan']) ? sanitize_key($params['groupPlan']) : '';
+    $pumpType = isset($params['pumpType']) ? sanitize_key($params['pumpType']) : '';
+    if ($groupPlan !== '' && !array_key_exists($groupPlan, bbgc_group_plan_labels())) {
+        return new WP_Error('group_plan', 'Choose Yes or No for the group health plan question.');
+    }
+    if ($pumpType !== '' && !array_key_exists($pumpType, bbgc_pump_type_labels())) {
+        return new WP_Error('pump_type', 'Choose a breast pump type from the list.');
+    }
 
     if ($coverage !== 'yes') {
-        $noAmount = false;
+        // Benefit flow saves "couldn't find a dollar amount" as unclear + noAmount.
+        if ($coverage !== 'unclear') {
+            $noAmount = false;
+        }
         $amount = '';
         $percent = '';
         $meaning = '';
@@ -705,6 +736,9 @@ function bbgc_validate_response($journey, $params, $isUpdate)
         'London Drugs' => 'london_drugs',
         'Best Buy' => 'best_buy',
         'Other' => 'other_retailer',
+        // Benefit shortcode labels.
+        'Babies R Us' => 'babies_r_us',
+        'Brand website' => 'brand_website',
     ];
     $timingMap = [
         'Within 30 days' => 'within_30_days',
@@ -712,6 +746,12 @@ function bbgc_validate_response($journey, $params, $isUpdate)
         'More than 3 months from now' => 'over_three_months',
         'I already purchased one' => 'already_purchased',
         'I haven\'t decided' => 'undecided',
+        // Benefit shortcode labels (en dash and short copy).
+        'In 1–3 months' => 'one_to_three_months',
+        'In 1-3 months' => 'one_to_three_months',
+        'Within 1–3 months' => 'one_to_three_months',
+        'In 3+ months' => 'over_three_months',
+        'Already bought' => 'already_purchased',
     ];
     $retailer = isset($params['retailer']) ? sanitize_text_field($params['retailer']) : '';
     $timing = isset($params['timing']) ? sanitize_text_field($params['timing']) : '';
@@ -744,6 +784,8 @@ function bbgc_validate_response($journey, $params, $isUpdate)
     return [
         'coverage_status' => $coverage,
         'email' => $email,
+        'group_plan' => $groupPlan === '' ? null : $groupPlan,
+        'pump_type' => $pumpType === '' ? null : $pumpType,
         'amount_cad' => $amount === '' ? null : $amount,
         'amount_not_found' => $noAmount ? 1 : 0,
         'reimbursement_percent' => $percent === '' ? null : $percent,

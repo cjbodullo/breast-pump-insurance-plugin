@@ -419,7 +419,7 @@ function bbgc_admin_responses()
     $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM " . bbgc_table('responses') . " r LEFT JOIN " . bbgc_table('journeys') . " j ON j.id = r.journey_id LEFT JOIN " . bbgc_table('insurers') . " i ON i.id = r.insurer_id WHERE {$where}");
     $limit = (int) $perPage;
     $start = (int) $offset;
-    $rows = $wpdb->get_results("SELECT r.*, i.name AS insurer_name, j.public_id, j.source, j.campaign_code FROM " . bbgc_table('responses') . " r LEFT JOIN " . bbgc_table('journeys') . " j ON j.id = r.journey_id LEFT JOIN " . bbgc_table('insurers') . " i ON i.id = r.insurer_id WHERE {$where} ORDER BY r.submitted_at DESC LIMIT {$limit} OFFSET {$start}");
+    $rows = $wpdb->get_results("SELECT r.*, i.name AS insurer_name, i.code AS insurer_code, j.insurer_other, j.public_id, j.source, j.campaign_code FROM " . bbgc_table('responses') . " r LEFT JOIN " . bbgc_table('journeys') . " j ON j.id = r.journey_id LEFT JOIN " . bbgc_table('insurers') . " i ON i.id = r.insurer_id WHERE {$where} ORDER BY r.submitted_at DESC LIMIT {$limit} OFFSET {$start}");
     $brandsByResponse = [];
     if ($rows) {
         $ids = array_map('intval', wp_list_pluck($rows, 'id'));
@@ -441,42 +441,30 @@ function bbgc_admin_responses()
         submit_button('Export CSV for this filter', 'secondary', '', false);
         echo '</form>';
     }
-    echo '<style>.bbgc-responses-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #c3c4c7;background:#fff}.bbgc-responses-table{width:max-content;min-width:100%;margin:0;border:0;box-shadow:none}.bbgc-responses-table th,.bbgc-responses-table td{white-space:nowrap;padding:8px 10px;vertical-align:top}.bbgc-responses-table td.bbgc-wrap{white-space:normal;max-width:200px;word-break:break-word}</style>';
+    echo '<style>.bbgc-responses-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #c3c4c7;background:#fff}.bbgc-responses-table{width:max-content;min-width:100%;margin:0;border:0;border-collapse:collapse;table-layout:auto;box-shadow:none}.bbgc-responses-table th,.bbgc-responses-table td{white-space:nowrap;padding:8px 10px;vertical-align:top;min-width:4.5em}.bbgc-responses-table th.bbgc-wrap,.bbgc-responses-table td.bbgc-wrap{white-space:normal;max-width:200px;min-width:8em;word-break:break-word}.bbgc-responses-table th:last-child,.bbgc-responses-table td:last-child{min-width:3em}</style>';
+    $columns = bbgc_admin_response_list_columns();
     echo '<div class="bbgc-responses-scroll"><table class="widefat striped bbgc-responses-table"><thead><tr>';
-    $headers = ['Submitted', 'Insurer', 'Email', 'Coverage', 'Amount', 'Percent', 'Meaning', 'Prescription', 'Category', 'Source', 'Campaign', 'Retailer', 'Timing', 'Brands', 'Ease', ''];
-    foreach ($headers as $header) {
-        echo '<th>' . esc_html($header) . '</th>';
+    foreach ($columns as $column) {
+        $thClass = !empty($column['wrap']) ? ' class="bbgc-wrap"' : '';
+        echo '<th' . $thClass . '>' . esc_html($column['label']) . '</th>';
     }
     echo '</tr></thead><tbody>';
     if (!$rows) {
-        echo '<tr><td colspan="' . count($headers) . '">No responses in this filter.</td></tr>';
+        echo '<tr><td colspan="' . count($columns) . '">No responses in this filter.</td></tr>';
     }
     foreach ($rows as $row) {
-        $amount = $row->amount_not_found ? 'Not found' : ($row->amount_cad === null ? 'Blank' : $row->amount_cad);
-        $email = isset($row->email) ? (string) $row->email : '';
-        $category = $row->category_other ? $row->category_other : $row->category_label_snapshot;
         $brands = isset($brandsByResponse[(int) $row->id]) ? implode(', ', $brandsByResponse[(int) $row->id]) : '';
-        $retailer = bbgc_retailer_label((string) $row->retailer_code);
-        if ($row->retailer_code === 'other_retailer' && $row->retailer_other) {
-            $retailer = $row->retailer_other;
-        }
+        $cells = bbgc_admin_response_list_cells($row, $brands);
         echo '<tr>';
-        echo '<td>' . esc_html(get_date_from_gmt($row->submitted_at, 'Y-m-d H:i')) . '</td>';
-        echo '<td>' . esc_html((string) $row->insurer_name) . '</td>';
-        echo '<td class="bbgc-wrap">' . esc_html($email) . '</td>';
-        echo '<td>' . esc_html($row->coverage_status) . '</td>';
-        echo '<td>' . esc_html((string) $amount) . '</td>';
-        echo '<td>' . esc_html($row->reimbursement_percent === null ? '' : (string) $row->reimbursement_percent) . '</td>';
-        echo '<td>' . esc_html((string) $row->amount_meaning) . '</td>';
-        echo '<td>' . esc_html((string) $row->prescription_required) . '</td>';
-        echo '<td class="bbgc-wrap">' . esc_html((string) $category) . '</td>';
-        echo '<td>' . esc_html((string) $row->source) . '</td>';
-        echo '<td>' . esc_html((string) $row->campaign_code) . '</td>';
-        echo '<td>' . esc_html($retailer) . '</td>';
-        echo '<td>' . esc_html(bbgc_timing_label((string) $row->purchase_timing)) . '</td>';
-        echo '<td class="bbgc-wrap">' . esc_html($brands) . '</td>';
-        echo '<td>' . esc_html((string) $row->feedback_ease) . '</td>';
-        echo '<td><a href="' . esc_url(admin_url('admin.php?page=bbgc-responses&response=' . $row->id)) . '">View</a></td>';
+        foreach ($columns as $key => $column) {
+            $tdClass = !empty($column['wrap']) ? ' class="bbgc-wrap"' : '';
+            $value = array_key_exists($key, $cells) ? $cells[$key] : '';
+            if ($key === 'view') {
+                echo '<td' . $tdClass . '>' . $value . '</td>';
+            } else {
+                echo '<td' . $tdClass . '>' . esc_html((string) $value) . '</td>';
+            }
+        }
         echo '</tr>';
     }
     echo '</tbody></table></div>';
@@ -492,43 +480,143 @@ function bbgc_admin_responses()
     echo '</div>';
 }
 
+/**
+ * List/detail column order matches the form: identity → coverage/amount → shopping → optional guide fields → tracking.
+ */
+function bbgc_admin_response_list_columns()
+{
+    return [
+        'submitted' => ['label' => 'Submitted'],
+        'insurer' => ['label' => 'Insurer'],
+        'email' => ['label' => 'Email', 'wrap' => true],
+        'group_plan' => ['label' => 'Group plan'],
+        'pump_type' => ['label' => 'Pump type', 'wrap' => true],
+        'coverage' => ['label' => 'Coverage'],
+        'amount' => ['label' => 'Amount'],
+        'brands' => ['label' => 'Brands', 'wrap' => true],
+        'retailer' => ['label' => 'Retailer'],
+        'timing' => ['label' => 'Timing'],
+        'percent' => ['label' => 'Percent'],
+        'meaning' => ['label' => 'Meaning'],
+        'prescription' => ['label' => 'Prescription'],
+        'category' => ['label' => 'Category', 'wrap' => true],
+        'ease' => ['label' => 'Ease'],
+        'source' => ['label' => 'Source'],
+        'campaign' => ['label' => 'Campaign'],
+        'view' => ['label' => ''],
+    ];
+}
+
+function bbgc_admin_response_blank($value)
+{
+    if ($value === null) {
+        return '—';
+    }
+    $text = trim((string) $value);
+    return $text === '' ? '—' : $text;
+}
+
+/**
+ * Insurer label for a response. For "Another insurance company", show the name the parent typed.
+ */
+function bbgc_admin_insurer_label($row)
+{
+    $name = isset($row->insurer_name) ? trim((string) $row->insurer_name) : '';
+    $other = isset($row->insurer_other) ? trim((string) $row->insurer_other) : '';
+    $code = isset($row->insurer_code) ? (string) $row->insurer_code : '';
+    if ($code === 'other' && $other !== '') {
+        return $other . ' (other)';
+    }
+    return $name;
+}
+
+function bbgc_admin_code_label($code, $labels)
+{
+    $code = (string) $code;
+    return isset($labels[$code]) ? $labels[$code] : $code;
+}
+
+function bbgc_admin_response_list_cells($row, $brandsLabel)
+{
+    $amount = $row->amount_not_found
+        ? 'Not found'
+        : ($row->amount_cad === null || $row->amount_cad === '' ? '—' : $row->amount_cad);
+    $meaning = (string) $row->amount_meaning;
+    if ($meaning === '' || $meaning === 'unknown') {
+        $meaning = '—';
+    }
+    $category = $row->category_other ? $row->category_other : $row->category_label_snapshot;
+    $retailer = bbgc_retailer_label((string) $row->retailer_code);
+    if ($row->retailer_code === 'other_retailer' && $row->retailer_other) {
+        $retailer = $row->retailer_other;
+    }
+    $percent = ($row->reimbursement_percent === null || $row->reimbursement_percent === '')
+        ? ''
+        : ((string) $row->reimbursement_percent) . '%';
+
+    return [
+        'submitted' => get_date_from_gmt($row->submitted_at, 'Y-m-d H:i'),
+        'insurer' => bbgc_admin_response_blank(bbgc_admin_insurer_label($row)),
+        'email' => bbgc_admin_response_blank(isset($row->email) ? $row->email : ''),
+        'group_plan' => bbgc_admin_response_blank(bbgc_admin_code_label(isset($row->group_plan) ? $row->group_plan : '', bbgc_group_plan_labels())),
+        'pump_type' => bbgc_admin_response_blank(bbgc_admin_code_label(isset($row->pump_type) ? $row->pump_type : '', bbgc_pump_type_labels())),
+        'coverage' => bbgc_admin_response_blank($row->coverage_status),
+        'amount' => $amount,
+        'brands' => bbgc_admin_response_blank($brandsLabel),
+        'retailer' => bbgc_admin_response_blank($retailer),
+        'timing' => bbgc_admin_response_blank(bbgc_timing_label((string) $row->purchase_timing)),
+        'percent' => bbgc_admin_response_blank($percent),
+        'meaning' => $meaning,
+        'prescription' => bbgc_admin_response_blank($row->prescription_required),
+        'category' => bbgc_admin_response_blank($category),
+        'ease' => bbgc_admin_response_blank($row->feedback_ease),
+        'source' => bbgc_admin_response_blank($row->source),
+        'campaign' => bbgc_admin_response_blank($row->campaign_code),
+        'view' => '<a href="' . esc_url(admin_url('admin.php?page=bbgc-responses&response=' . $row->id)) . '">View</a>',
+    ];
+}
+
 function bbgc_admin_response_detail($id)
 {
     global $wpdb;
 
     $row = $wpdb->get_row($wpdb->prepare(
-        'SELECT r.*, i.name AS insurer_name, j.public_id, j.source, j.campaign_code FROM ' . bbgc_table('responses') . ' r LEFT JOIN ' . bbgc_table('journeys') . ' j ON j.id = r.journey_id LEFT JOIN ' . bbgc_table('insurers') . ' i ON i.id = r.insurer_id WHERE r.id = %d',
+        'SELECT r.*, i.name AS insurer_name, i.code AS insurer_code, j.insurer_other, j.public_id, j.source, j.campaign_code FROM ' . bbgc_table('responses') . ' r LEFT JOIN ' . bbgc_table('journeys') . ' j ON j.id = r.journey_id LEFT JOIN ' . bbgc_table('insurers') . ' i ON i.id = r.insurer_id WHERE r.id = %d',
         $id
     ));
     if (!$row) {
         wp_die(esc_html__('That response was not found.', 'breast-pump-insurance-plugin'));
     }
     $brands = $wpdb->get_col($wpdb->prepare('SELECT brand_code FROM ' . bbgc_table('response_brands') . ' WHERE response_id = %d', $row->id));
+    $brandsLabel = implode(', ', array_map('bbgc_brand_label', $brands));
+    $listCells = bbgc_admin_response_list_cells($row, $brandsLabel);
     echo '<div class="wrap"><h1>Response ' . esc_html((string) $row->id) . '</h1>';
     echo '<style>.bbgc-response-detail{width:auto;max-width:520px}.bbgc-response-detail th{width:1%;white-space:nowrap;padding:8px 10px;vertical-align:top}.bbgc-response-detail td{padding:8px 10px;word-break:break-word}</style>';
     echo '<table class="widefat striped bbgc-response-detail"><tbody>';
     $pairs = [
         'Journey reference' => $row->public_id,
-        'Insurer' => $row->insurer_name,
-        'Source' => $row->source,
-        'Campaign' => $row->campaign_code,
-        'Coverage' => $row->coverage_status,
-        'Email' => isset($row->email) ? $row->email : '',
-        'Amount CAD' => $row->amount_not_found ? 'Could not find a dollar amount' : $row->amount_cad,
-        'Meaning' => $row->amount_meaning,
-        'Percent' => $row->reimbursement_percent,
-        'Prescription' => $row->prescription_required,
-        'Category shown' => $row->category_label_snapshot,
-        'Other category' => $row->category_other,
-        'Ease' => $row->feedback_ease,
-        'Comment' => $row->feedback_comment,
-        'Brands' => implode(', ', array_map('bbgc_brand_label', $brands)),
-        'Other brand' => $row->other_brand,
-        'Retailer' => bbgc_retailer_label((string) $row->retailer_code),
-        'Timing' => bbgc_timing_label((string) $row->purchase_timing),
+        'Submitted' => $listCells['submitted'],
+        'Insurer' => $listCells['insurer'],
+        'Email' => $listCells['email'],
+        'Group health plan' => $listCells['group_plan'],
+        'Pump type' => $listCells['pump_type'],
+        'Coverage' => $listCells['coverage'],
+        'Amount CAD' => $row->amount_not_found ? 'Could not find a dollar amount' : $listCells['amount'],
+        'Brands' => $listCells['brands'],
+        'Other brand' => bbgc_admin_response_blank($row->other_brand),
+        'Retailer' => $listCells['retailer'],
+        'Timing' => $listCells['timing'],
+        'Percent' => $listCells['percent'],
+        'Meaning' => $listCells['meaning'],
+        'Prescription' => $listCells['prescription'],
+        'Category shown' => bbgc_admin_response_blank($row->category_label_snapshot),
+        'Other category' => bbgc_admin_response_blank($row->category_other),
+        'Ease' => $listCells['ease'],
+        'Comment' => bbgc_admin_response_blank($row->feedback_comment),
+        'Source' => $listCells['source'],
+        'Campaign' => $listCells['campaign'],
         'Directory version' => $row->directory_version,
         'Notice version' => $row->collection_notice_version,
-        'Submitted' => get_date_from_gmt($row->submitted_at, 'Y-m-d H:i'),
         'Updated' => get_date_from_gmt($row->updated_at, 'Y-m-d H:i'),
     ];
     foreach ($pairs as $label => $value) {
@@ -572,22 +660,24 @@ function bbgc_export_responses()
         'version' => absint($_POST['version'] ?? 0),
     ];
     $where = bbgc_filter_sql($filters, 'r', 'submitted_at');
-    $rows = $wpdb->get_results("SELECT r.*, i.name AS insurer_name, j.public_id, j.source, j.campaign_code FROM " . bbgc_table('responses') . " r LEFT JOIN " . bbgc_table('journeys') . " j ON j.id = r.journey_id LEFT JOIN " . bbgc_table('insurers') . " i ON i.id = r.insurer_id WHERE {$where} ORDER BY r.submitted_at DESC");
+    $rows = $wpdb->get_results("SELECT r.*, i.name AS insurer_name, i.code AS insurer_code, j.insurer_other, j.public_id, j.source, j.campaign_code FROM " . bbgc_table('responses') . " r LEFT JOIN " . bbgc_table('journeys') . " j ON j.id = r.journey_id LEFT JOIN " . bbgc_table('insurers') . " i ON i.id = r.insurer_id WHERE {$where} ORDER BY r.submitted_at DESC");
     bbgc_audit('export', 'responses', 0, ['count' => count($rows), 'filters' => $filters]);
     nocache_headers();
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename=bbgc-responses.csv');
     $out = fopen('php://output', 'w');
-    fputcsv($out, ['submitted_at', 'journey', 'insurer', 'source', 'campaign', 'coverage', 'email', 'amount_cad', 'amount_not_found', 'amount_meaning', 'percent', 'prescription', 'category', 'category_other', 'ease', 'comment', 'retailer', 'timing', 'directory_version']);
+    fputcsv($out, ['submitted_at', 'journey', 'insurer', 'source', 'campaign', 'coverage', 'email', 'group_plan', 'pump_type', 'amount_cad', 'amount_not_found', 'amount_meaning', 'percent', 'prescription', 'category', 'category_other', 'ease', 'comment', 'retailer', 'timing', 'directory_version']);
     foreach ($rows as $row) {
         fputcsv($out, array_map('bbgc_csv_cell', [
             $row->submitted_at,
             $row->public_id,
-            $row->insurer_name,
+            bbgc_admin_insurer_label($row),
             $row->source,
             $row->campaign_code,
             $row->coverage_status,
             isset($row->email) ? $row->email : '',
+            isset($row->group_plan) ? $row->group_plan : '',
+            isset($row->pump_type) ? $row->pump_type : '',
             $row->amount_cad,
             $row->amount_not_found ? '1' : '0',
             $row->amount_meaning,
