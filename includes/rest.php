@@ -290,6 +290,56 @@ function bbgc_pump_types_label($stored)
     return implode(', ', $out);
 }
 
+/**
+ * "If BabyBrands Gift Club offered your preferred breast pump, what would encourage
+ * you to purchase directly from us?" Code => label. Labels are what the guide sends.
+ */
+function bbgc_purchase_incentive_labels()
+{
+    return [
+        'price_match' => 'Same price as Amazon or Walmart',
+        'lower_price' => 'Lower price than other retailers',
+        'free_shipping' => 'Free shipping',
+        'fast_delivery' => 'Fast delivery',
+        'free_products' => 'Free baby products with purchase',
+        'insurance_help' => 'Assistance with group insurance reimbursement',
+        'service_warranty' => 'Reliable customer service and warranty support',
+        'prefer_usual_retailer' => 'I would still prefer to purchase from my usual retailer',
+        'not_sure' => 'I\'m not sure yet',
+    ];
+}
+
+/**
+ * Purchase incentive answers that cannot be combined with others.
+ */
+function bbgc_purchase_incentive_exclusive()
+{
+    return ['prefer_usual_retailer', 'not_sure'];
+}
+
+/**
+ * Stored "free_shipping,fast_delivery" → list of labels.
+ *
+ * @return string[]
+ */
+function bbgc_purchase_incentive_list($stored)
+{
+    $labels = bbgc_purchase_incentive_labels();
+    $out = [];
+    foreach (array_filter(explode(',', (string) $stored)) as $code) {
+        $out[] = isset($labels[$code]) ? $labels[$code] : $code;
+    }
+    return $out;
+}
+
+/**
+ * Stored "free_shipping,fast_delivery" → "Free shipping, Fast delivery".
+ */
+function bbgc_purchase_incentives_label($stored)
+{
+    return implode(', ', bbgc_purchase_incentive_list($stored));
+}
+
 function bbgc_response_payload($response, $brands)
 {
     global $wpdb;
@@ -320,6 +370,7 @@ function bbgc_response_payload($response, $brands)
         'retailer' => bbgc_retailer_label((string) $response->retailer_code),
         'otherRetailer' => (string) $response->retailer_other,
         'timing' => bbgc_timing_label((string) $response->purchase_timing),
+        'purchaseIncentives' => bbgc_purchase_incentive_list(isset($response->purchase_incentives) ? $response->purchase_incentives : ''),
         'directoryVersion' => (int) $response->directory_version,
         'submittedAt' => $response->submitted_at,
     ];
@@ -821,6 +872,27 @@ function bbgc_validate_response($journey, $params, $isUpdate)
         $otherRetailer = '';
     }
 
+    // Optional: only the benefit guide asks this. Several allowed; "prefer_usual_retailer"
+    // and "not_sure" must be chosen on their own.
+    $incentiveCodes = array_flip(bbgc_purchase_incentive_labels());
+    $incentives = [];
+    $incentiveIncoming = isset($params['purchaseIncentives']) && is_array($params['purchaseIncentives']) ? $params['purchaseIncentives'] : [];
+    foreach ($incentiveIncoming as $incentive) {
+        $incentive = sanitize_text_field(wp_unslash((string) $incentive));
+        if (!isset($incentiveCodes[$incentive])) {
+            return new WP_Error('purchase_incentive', 'Choose what would encourage you to buy from BabyBrands Gift Club from the list.');
+        }
+        $incentives[] = $incentiveCodes[$incentive];
+    }
+    $incentives = array_values(array_unique($incentives));
+    foreach (bbgc_purchase_incentive_exclusive() as $exclusive) {
+        if (in_array($exclusive, $incentives, true)) {
+            $incentives = [$exclusive];
+            break;
+        }
+    }
+    $purchaseIncentives = implode(',', $incentives);
+
     $notice = isset($params['noticeVersion']) ? sanitize_text_field($params['noticeVersion']) : '';
     if ($notice !== BBGC_NOTICE_VERSION) {
         return new WP_Error('notice', 'Refresh the page so the current privacy notice is shown, then finish again.');
@@ -845,6 +917,7 @@ function bbgc_validate_response($journey, $params, $isUpdate)
         'retailer_other' => $otherRetailer === '' ? null : $otherRetailer,
         'purchase_timing' => $timingCode === '' ? null : $timingCode,
         'other_brand' => $otherBrand === '' ? null : $otherBrand,
+        'purchase_incentives' => $purchaseIncentives === '' ? null : $purchaseIncentives,
         'is_self_reported' => 1,
         'directory_version' => (int) $journey->directory_version,
         'collection_notice_version' => BBGC_NOTICE_VERSION,

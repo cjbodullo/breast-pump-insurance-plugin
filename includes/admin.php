@@ -563,6 +563,7 @@ function bbgc_admin_response_list_columns()
         'brands' => ['label' => 'Brands', 'wrap' => true],
         'retailer' => ['label' => 'Retailer'],
         'timing' => ['label' => 'Timing'],
+        'incentives' => ['label' => 'Would buy from us if', 'wrap' => true],
         'percent' => ['label' => 'Percent'],
         'meaning' => ['label' => 'Meaning'],
         'prescription' => ['label' => 'Prescription'],
@@ -632,6 +633,7 @@ function bbgc_admin_response_list_cells($row, $brandsLabel)
         'brands' => bbgc_admin_response_blank($brandsLabel),
         'retailer' => bbgc_admin_response_blank($retailer),
         'timing' => bbgc_admin_response_blank(bbgc_timing_label((string) $row->purchase_timing)),
+        'incentives' => bbgc_admin_response_blank(bbgc_purchase_incentives_label(isset($row->purchase_incentives) ? $row->purchase_incentives : '')),
         'percent' => bbgc_admin_response_blank($percent),
         'meaning' => $meaning,
         'prescription' => bbgc_admin_response_blank($row->prescription_required),
@@ -673,6 +675,7 @@ function bbgc_admin_response_detail($id)
         'Other brand' => bbgc_admin_response_blank($row->other_brand),
         'Retailer' => $listCells['retailer'],
         'Timing' => $listCells['timing'],
+        'Would buy from us if' => $listCells['incentives'],
         'Percent' => $listCells['percent'],
         'Meaning' => $listCells['meaning'],
         'Prescription' => $listCells['prescription'],
@@ -831,6 +834,9 @@ function bbgc_export_columns()
         'Timing' => function ($row) use ($text) {
             $code = $text($row->purchase_timing);
             return $code === '' ? '' : bbgc_timing_label($code);
+        },
+        'Would buy from us if' => function ($row) {
+            return bbgc_purchase_incentives_label(isset($row->purchase_incentives) ? $row->purchase_incentives : '');
         },
         'Prescription' => function ($row) use ($text) {
             return $text($row->prescription_required);

@@ -7,7 +7,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('BBGC_DB_VERSION', '4');
+define('BBGC_DB_VERSION', '5');
 define('BBGC_NOTICE_VERSION', '2026-11-05');
 
 function bbgc_table($name)
@@ -153,6 +153,7 @@ function bbgc_install()
         retailer_other varchar(100) DEFAULT NULL,
         purchase_timing varchar(30) DEFAULT NULL,
         other_brand varchar(100) DEFAULT NULL,
+        purchase_incentives varchar(255) DEFAULT NULL,
         is_self_reported tinyint(1) NOT NULL DEFAULT 1,
         directory_version int(11) NOT NULL DEFAULT 1,
         collection_notice_version varchar(40) NOT NULL DEFAULT '',
