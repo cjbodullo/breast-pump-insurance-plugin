@@ -65,6 +65,46 @@ function bbgc_admin_filter_form($filters)
     echo '</form>';
 }
 
+/**
+ * Admin pages show and filter dates in Eastern Time (EST/EDT, switches automatically).
+ * Dates are stored in UTC in the database.
+ */
+function bbgc_admin_timezone()
+{
+    return new DateTimeZone('America/New_York');
+}
+
+/**
+ * UTC database value → Eastern Time string for display.
+ */
+function bbgc_admin_time($gmt, $format = 'Y-m-d H:i')
+{
+    if ($gmt === null || $gmt === '' || $gmt === '0000-00-00 00:00:00') {
+        return '';
+    }
+    try {
+        $date = new DateTime((string) $gmt, new DateTimeZone('UTC'));
+        $date->setTimezone(bbgc_admin_timezone());
+        return $date->format($format);
+    } catch (Exception $e) {
+        return (string) $gmt;
+    }
+}
+
+/**
+ * Eastern Time day + time (from the date filters) → UTC value to compare with the database.
+ */
+function bbgc_admin_day_to_gmt($day, $time)
+{
+    try {
+        $date = new DateTime($day . ' ' . $time, bbgc_admin_timezone());
+        $date->setTimezone(new DateTimeZone('UTC'));
+        return $date->format('Y-m-d H:i:s');
+    } catch (Exception $e) {
+        return $day . ' ' . $time;
+    }
+}
+
 function bbgc_filter_sql($filters, $dateAlias, $dateColumn, $versionAlias = '')
 {
     global $wpdb;
@@ -76,11 +116,11 @@ function bbgc_filter_sql($filters, $dateAlias, $dateColumn, $versionAlias = '')
     $args = [];
     if ($filters['from'] !== '') {
         $where[] = "{$dateAlias}.{$dateColumn} >= %s";
-        $args[] = $filters['from'] . ' 00:00:00';
+        $args[] = bbgc_admin_day_to_gmt($filters['from'], '00:00:00');
     }
     if ($filters['to'] !== '') {
         $where[] = "{$dateAlias}.{$dateColumn} <= %s";
-        $args[] = $filters['to'] . ' 23:59:59';
+        $args[] = bbgc_admin_day_to_gmt($filters['to'], '23:59:59');
     }
     if ($filters['source'] !== '') {
         $where[] = 'j.source = %s';
@@ -443,6 +483,7 @@ function bbgc_admin_responses()
     }
     echo '<style>.bbgc-responses-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #c3c4c7;background:#fff}.bbgc-responses-table{width:max-content;min-width:100%;margin:0;border:0;border-collapse:collapse;table-layout:auto;box-shadow:none}.bbgc-responses-table th,.bbgc-responses-table td{white-space:nowrap;padding:8px 10px;vertical-align:top;min-width:4.5em}.bbgc-responses-table th.bbgc-wrap,.bbgc-responses-table td.bbgc-wrap{white-space:normal;max-width:200px;min-width:8em;word-break:break-word}.bbgc-responses-table th:last-child,.bbgc-responses-table td:last-child{min-width:3em}</style>';
     $columns = bbgc_admin_response_list_columns();
+    bbgc_admin_pagination($page, $perPage, $total, $filters, 'top');
     echo '<div class="bbgc-responses-scroll"><table class="widefat striped bbgc-responses-table"><thead><tr>';
     foreach ($columns as $column) {
         $thClass = !empty($column['wrap']) ? ' class="bbgc-wrap"' : '';
@@ -468,16 +509,42 @@ function bbgc_admin_responses()
         echo '</tr>';
     }
     echo '</tbody></table></div>';
-    $pages = (int) ceil($total / $perPage);
-    if ($pages > 1) {
-        echo '<p>';
-        for ($i = 1; $i <= $pages; $i++) {
-            $url = add_query_arg(array_merge($filters, ['page' => 'bbgc-responses', 'paged' => $i]), admin_url('admin.php'));
-            echo $i === $page ? '<strong>' . $i . '</strong> ' : '<a href="' . esc_url($url) . '">' . $i . '</a> ';
-        }
-        echo '</p>';
-    }
+    bbgc_admin_pagination($page, $perPage, $total, $filters, 'bottom');
     echo '</div>';
+}
+
+/**
+ * WordPress-style list pagination: "N items  «  ‹  Page X of Y  ›  »".
+ */
+function bbgc_admin_pagination($page, $perPage, $total, $filters, $which)
+{
+    $pages = max(1, (int) ceil($total / $perPage));
+    $page = min(max(1, (int) $page), $pages);
+    $url = function ($n) use ($filters) {
+        $args = array_filter($filters, function ($v) {
+            return $v !== '' && $v !== 0 && $v !== null;
+        });
+        return esc_url(add_query_arg(array_merge($args, ['page' => 'bbgc-responses', 'paged' => $n]), admin_url('admin.php')));
+    };
+    $button = function ($n, $class, $symbol, $label, $enabled) use ($url) {
+        if (!$enabled) {
+            return '<span class="tablenav-pages-navspan button disabled" aria-hidden="true">' . $symbol . '</span>';
+        }
+        return '<a class="' . $class . ' button" href="' . $url($n) . '"><span class="screen-reader-text">' . esc_html($label) . '</span><span aria-hidden="true">' . $symbol . '</span></a>';
+    };
+
+    echo '<div class="tablenav ' . esc_attr($which) . '"><div class="tablenav-pages' . ($pages <= 1 ? ' one-page' : '') . '">';
+    echo '<span class="displaying-num">' . esc_html(sprintf(_n('%s item', '%s items', $total, 'breast-pump-insurance-plugin'), number_format_i18n($total))) . '</span>';
+    if ($pages > 1) {
+        echo '<span class="pagination-links">';
+        echo $button(1, 'first-page', '&laquo;', 'First page', $page > 1) . ' ';
+        echo $button($page - 1, 'prev-page', '&lsaquo;', 'Previous page', $page > 1) . ' ';
+        echo '<span class="paging-input">' . esc_html(sprintf('%s of', number_format_i18n($page))) . ' <span class="total-pages">' . esc_html(number_format_i18n($pages)) . '</span></span> ';
+        echo $button($page + 1, 'next-page', '&rsaquo;', 'Next page', $page < $pages) . ' ';
+        echo $button($pages, 'last-page', '&raquo;', 'Last page', $page < $pages);
+        echo '</span>';
+    }
+    echo '</div><br class="clear"></div>';
 }
 
 /**
@@ -486,10 +553,10 @@ function bbgc_admin_responses()
 function bbgc_admin_response_list_columns()
 {
     return [
-        'submitted' => ['label' => 'Submitted'],
+        'submitted' => ['label' => 'Submitted (ET)'],
         'insurer' => ['label' => 'Insurer'],
         'email' => ['label' => 'Email', 'wrap' => true],
-        'group_plan' => ['label' => 'Group plan'],
+        'group_plan' => ['label' => 'Extended health plan'],
         'pump_type' => ['label' => 'Pump type', 'wrap' => true],
         'coverage' => ['label' => 'Coverage'],
         'amount' => ['label' => 'Amount'],
@@ -555,11 +622,11 @@ function bbgc_admin_response_list_cells($row, $brandsLabel)
         : ((string) $row->reimbursement_percent) . '%';
 
     return [
-        'submitted' => get_date_from_gmt($row->submitted_at, 'Y-m-d H:i'),
+        'submitted' => bbgc_admin_time($row->submitted_at),
         'insurer' => bbgc_admin_response_blank(bbgc_admin_insurer_label($row)),
         'email' => bbgc_admin_response_blank(isset($row->email) ? $row->email : ''),
         'group_plan' => bbgc_admin_response_blank(bbgc_admin_code_label(isset($row->group_plan) ? $row->group_plan : '', bbgc_group_plan_labels())),
-        'pump_type' => bbgc_admin_response_blank(bbgc_admin_code_label(isset($row->pump_type) ? $row->pump_type : '', bbgc_pump_type_labels())),
+        'pump_type' => bbgc_admin_response_blank(bbgc_pump_types_label(isset($row->pump_type) ? $row->pump_type : '')),
         'coverage' => bbgc_admin_response_blank($row->coverage_status),
         'amount' => $amount,
         'brands' => bbgc_admin_response_blank($brandsLabel),
@@ -595,10 +662,10 @@ function bbgc_admin_response_detail($id)
     echo '<table class="widefat striped bbgc-response-detail"><tbody>';
     $pairs = [
         'Journey reference' => $row->public_id,
-        'Submitted' => $listCells['submitted'],
+        'Submitted (ET)' => $listCells['submitted'],
         'Insurer' => $listCells['insurer'],
         'Email' => $listCells['email'],
-        'Group health plan' => $listCells['group_plan'],
+        'Extended health plan' => $listCells['group_plan'],
         'Pump type' => $listCells['pump_type'],
         'Coverage' => $listCells['coverage'],
         'Amount CAD' => $row->amount_not_found ? 'Could not find a dollar amount' : $listCells['amount'],
@@ -617,7 +684,7 @@ function bbgc_admin_response_detail($id)
         'Campaign' => $listCells['campaign'],
         'Directory version' => $row->directory_version,
         'Notice version' => $row->collection_notice_version,
-        'Updated' => get_date_from_gmt($row->updated_at, 'Y-m-d H:i'),
+        'Updated (ET)' => bbgc_admin_time($row->updated_at),
     ];
     foreach ($pairs as $label => $value) {
         echo '<tr><th>' . esc_html($label) . '</th><td>' . esc_html((string) $value) . '</td></tr>';
@@ -662,38 +729,137 @@ function bbgc_export_responses()
     $where = bbgc_filter_sql($filters, 'r', 'submitted_at');
     $rows = $wpdb->get_results("SELECT r.*, i.name AS insurer_name, i.code AS insurer_code, j.insurer_other, j.public_id, j.source, j.campaign_code FROM " . bbgc_table('responses') . " r LEFT JOIN " . bbgc_table('journeys') . " j ON j.id = r.journey_id LEFT JOIN " . bbgc_table('insurers') . " i ON i.id = r.insurer_id WHERE {$where} ORDER BY r.submitted_at DESC");
     bbgc_audit('export', 'responses', 0, ['count' => count($rows), 'filters' => $filters]);
+
+    // Brands live in their own table: load them for every exported response in one query.
+    $brandsByResponse = [];
+    if ($rows) {
+        $idList = implode(',', array_map('intval', wp_list_pluck($rows, 'id')));
+        $brandRows = $wpdb->get_results("SELECT response_id, brand_code FROM " . bbgc_table('response_brands') . " WHERE response_id IN ({$idList}) ORDER BY response_id, brand_code");
+        foreach ($brandRows as $brandRow) {
+            $brandsByResponse[(int) $brandRow->response_id][] = bbgc_brand_label((string) $brandRow->brand_code);
+        }
+    }
+
     nocache_headers();
     header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename=bbgc-responses.csv');
+    header('Content-Disposition: attachment; filename=bbgc-responses-' . bbgc_admin_time(gmdate('Y-m-d H:i:s'), 'Y-m-d') . '.csv');
     $out = fopen('php://output', 'w');
-    fputcsv($out, ['submitted_at', 'journey', 'insurer', 'source', 'campaign', 'coverage', 'email', 'group_plan', 'pump_type', 'amount_cad', 'amount_not_found', 'amount_meaning', 'percent', 'prescription', 'category', 'category_other', 'ease', 'comment', 'retailer', 'timing', 'directory_version']);
+    // Byte-order mark so Excel reads accents (e.g. "Clément") and dashes correctly.
+    fwrite($out, "\xEF\xBB\xBF");
+
+    // Same fields and order as the response View page, as readable labels.
+    $columns = bbgc_export_columns();
+    fputcsv($out, array_keys($columns));
     foreach ($rows as $row) {
-        fputcsv($out, array_map('bbgc_csv_cell', [
-            $row->submitted_at,
-            $row->public_id,
-            bbgc_admin_insurer_label($row),
-            $row->source,
-            $row->campaign_code,
-            $row->coverage_status,
-            isset($row->email) ? $row->email : '',
-            isset($row->group_plan) ? $row->group_plan : '',
-            isset($row->pump_type) ? $row->pump_type : '',
-            $row->amount_cad,
-            $row->amount_not_found ? '1' : '0',
-            $row->amount_meaning,
-            $row->reimbursement_percent,
-            $row->prescription_required,
-            $row->category_label_snapshot,
-            $row->category_other,
-            $row->feedback_ease,
-            $row->feedback_comment,
-            $row->retailer_code,
-            $row->purchase_timing,
-            $row->directory_version,
-        ]));
+        $brands = isset($brandsByResponse[(int) $row->id]) ? $brandsByResponse[(int) $row->id] : [];
+        $line = [];
+        foreach ($columns as $getter) {
+            $line[] = $getter($row, $brands);
+        }
+        fputcsv($out, array_map('bbgc_csv_cell', $line));
     }
     fclose($out);
     exit;
+}
+
+/**
+ * CSV columns: header => function($row, $brandLabels) returning the cell value.
+ * Empty answers are left blank (no "—") so the sheet sorts and filters cleanly.
+ */
+function bbgc_export_columns()
+{
+    $text = function ($value) {
+        return $value === null ? '' : trim((string) $value);
+    };
+
+    return [
+        'Response ID' => function ($row) {
+            return (int) $row->id;
+        },
+        'Journey reference' => function ($row) use ($text) {
+            return $text($row->public_id);
+        },
+        'Submitted (ET)' => function ($row) {
+            return bbgc_admin_time($row->submitted_at, 'Y-m-d H:i:s');
+        },
+        'Updated (ET)' => function ($row) {
+            return bbgc_admin_time($row->updated_at, 'Y-m-d H:i:s');
+        },
+        'Insurer' => function ($row) {
+            return bbgc_admin_insurer_label($row);
+        },
+        'Email' => function ($row) use ($text) {
+            return $text(isset($row->email) ? $row->email : '');
+        },
+        'Extended health plan' => function ($row) {
+            return bbgc_admin_code_label(isset($row->group_plan) ? $row->group_plan : '', bbgc_group_plan_labels());
+        },
+        'Pump type' => function ($row) {
+            return bbgc_pump_types_label(isset($row->pump_type) ? $row->pump_type : '');
+        },
+        'Coverage' => function ($row) use ($text) {
+            return $text($row->coverage_status);
+        },
+        'Amount CAD' => function ($row) use ($text) {
+            return $text($row->amount_cad);
+        },
+        'Amount not found' => function ($row) {
+            return $row->amount_not_found ? 'Yes' : 'No';
+        },
+        'Percent' => function ($row) use ($text) {
+            $pct = $text($row->reimbursement_percent);
+            // Stored as a decimal ("80.00"); export as a whole number.
+            return $pct === '' ? '' : (string) (int) round((float) $pct);
+        },
+        'Meaning' => function ($row) use ($text) {
+            $meaning = $text($row->amount_meaning);
+            return $meaning === 'unknown' ? '' : $meaning;
+        },
+        'Brands' => function ($row, $brands) {
+            return implode(', ', $brands);
+        },
+        'Other brand' => function ($row) use ($text) {
+            return $text($row->other_brand);
+        },
+        'Retailer' => function ($row) use ($text) {
+            $code = $text($row->retailer_code);
+            return $code === '' ? '' : bbgc_retailer_label($code);
+        },
+        'Other retailer' => function ($row) use ($text) {
+            return $text($row->retailer_other);
+        },
+        'Timing' => function ($row) use ($text) {
+            $code = $text($row->purchase_timing);
+            return $code === '' ? '' : bbgc_timing_label($code);
+        },
+        'Prescription' => function ($row) use ($text) {
+            return $text($row->prescription_required);
+        },
+        'Category shown' => function ($row) use ($text) {
+            return $text($row->category_label_snapshot);
+        },
+        'Other category' => function ($row) use ($text) {
+            return $text($row->category_other);
+        },
+        'Ease' => function ($row) use ($text) {
+            return $text($row->feedback_ease);
+        },
+        'Comment' => function ($row) use ($text) {
+            return $text($row->feedback_comment);
+        },
+        'Source' => function ($row) use ($text) {
+            return $text($row->source);
+        },
+        'Campaign' => function ($row) use ($text) {
+            return $text($row->campaign_code);
+        },
+        'Directory version' => function ($row) use ($text) {
+            return $text($row->directory_version);
+        },
+        'Notice version' => function ($row) use ($text) {
+            return $text($row->collection_notice_version);
+        },
+    ];
 }
 
 add_action('admin_post_bbgc_export', 'bbgc_export_responses');
@@ -730,7 +896,7 @@ function bbgc_admin_categories()
         echo '<tr><td colspan="5">No suggestions yet.</td></tr>';
     }
     foreach ($rows as $row) {
-        echo '<tr><td>' . esc_html(get_date_from_gmt($row->created_at, 'Y-m-d H:i')) . '</td><td>' . esc_html((string) $row->insurer_name) . '</td><td>' . esc_html($row->proposed_label) . '</td><td>' . esc_html($row->status) . '</td><td>';
+        echo '<tr><td>' . esc_html(bbgc_admin_time($row->created_at, 'Y-m-d H:i')) . '</td><td>' . esc_html((string) $row->insurer_name) . '</td><td>' . esc_html($row->proposed_label) . '</td><td>' . esc_html($row->status) . '</td><td>';
         if ($row->status === 'pending') {
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
             wp_nonce_field('bbgc_moderate_' . $row->id);
@@ -818,7 +984,7 @@ function bbgc_admin_audit()
     }
     foreach ($rows as $row) {
         $user = $row->actor_user_id ? get_userdata((int) $row->actor_user_id) : null;
-        echo '<tr><td>' . esc_html(get_date_from_gmt($row->occurred_at, 'Y-m-d H:i')) . '</td><td>' . esc_html($user ? $user->user_login : 'system') . '</td><td>' . esc_html($row->action) . '</td><td>' . esc_html($row->object_type . ' ' . $row->object_id) . '</td><td>' . esc_html((string) $row->metadata) . '</td></tr>';
+        echo '<tr><td>' . esc_html(bbgc_admin_time($row->occurred_at, 'Y-m-d H:i')) . '</td><td>' . esc_html($user ? $user->user_login : 'system') . '</td><td>' . esc_html($row->action) . '</td><td>' . esc_html($row->object_type . ' ' . $row->object_id) . '</td><td>' . esc_html((string) $row->metadata) . '</td></tr>';
     }
     echo '</tbody></table></div>';
 }

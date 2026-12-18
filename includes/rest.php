@@ -204,6 +204,7 @@ function bbgc_brand_label($code)
         'lansinoh' => 'Lansinoh',
         'elvie' => 'Elvie',
         'willow' => 'Willow',
+        'eufy' => 'Eufy',
         'other' => 'Other',
         'undecided' => 'I haven\'t decided yet',
     ];
@@ -263,7 +264,30 @@ function bbgc_pump_type_labels()
         'single_electric' => 'Single electric breast pump',
         'double_electric' => 'Double electric breast pump',
         'wearable' => 'Wearable hands-free breast pump',
+        'undecided' => 'I haven\'t decided yet',
+        'no_purchase' => 'I don\'t plan to purchase a breast pump',
     ];
+}
+
+/**
+ * Pump type answers that cannot be combined with others.
+ */
+function bbgc_pump_type_exclusive()
+{
+    return ['no_purchase', 'undecided'];
+}
+
+/**
+ * "manual,wearable" → "Manual breast pump, Wearable hands-free breast pump".
+ */
+function bbgc_pump_types_label($stored)
+{
+    $labels = bbgc_pump_type_labels();
+    $out = [];
+    foreach (array_filter(explode(',', (string) $stored)) as $code) {
+        $out[] = isset($labels[$code]) ? $labels[$code] : $code;
+    }
+    return implode(', ', $out);
 }
 
 function bbgc_response_payload($response, $brands)
@@ -281,7 +305,7 @@ function bbgc_response_payload($response, $brands)
         'coverage' => $response->coverage_status,
         'email' => isset($response->email) ? (string) $response->email : '',
         'groupPlan' => isset($response->group_plan) ? (string) $response->group_plan : '',
-        'pumpType' => isset($response->pump_type) ? (string) $response->pump_type : '',
+        'pumpTypes' => isset($response->pump_type) ? array_values(array_filter(explode(',', (string) $response->pump_type))) : [],
         'amount' => $response->amount_cad === null ? '' : (string) $response->amount_cad,
         'noAmount' => (bool) $response->amount_not_found,
         'percent' => $response->reimbursement_percent === null ? '' : (string) $response->reimbursement_percent,
@@ -616,13 +640,32 @@ function bbgc_validate_response($journey, $params, $isUpdate)
     $otherRetailer = isset($params['otherRetailer']) ? sanitize_text_field($params['otherRetailer']) : '';
     // Optional: only the benefit guide asks these on step 1.
     $groupPlan = isset($params['groupPlan']) ? sanitize_key($params['groupPlan']) : '';
-    $pumpType = isset($params['pumpType']) ? sanitize_key($params['pumpType']) : '';
     if ($groupPlan !== '' && !array_key_exists($groupPlan, bbgc_group_plan_labels())) {
-        return new WP_Error('group_plan', 'Choose Yes or No for the group health plan question.');
+        return new WP_Error('group_plan', 'Choose Yes or No for the extended health insurance plan question.');
     }
-    if ($pumpType !== '' && !array_key_exists($pumpType, bbgc_pump_type_labels())) {
-        return new WP_Error('pump_type', 'Choose a breast pump type from the list.');
+    // Pump types: several allowed; "undecided" and "no_purchase" must be chosen on their own.
+    $pumpIncoming = [];
+    if (isset($params['pumpTypes']) && is_array($params['pumpTypes'])) {
+        $pumpIncoming = $params['pumpTypes'];
+    } elseif (isset($params['pumpType']) && $params['pumpType'] !== '') {
+        $pumpIncoming = [$params['pumpType']];
     }
+    $pumpTypes = [];
+    foreach ($pumpIncoming as $pump) {
+        $pump = sanitize_key($pump);
+        if (!array_key_exists($pump, bbgc_pump_type_labels())) {
+            return new WP_Error('pump_type', 'Choose a breast pump type from the list.');
+        }
+        $pumpTypes[] = $pump;
+    }
+    $pumpTypes = array_values(array_unique($pumpTypes));
+    foreach (bbgc_pump_type_exclusive() as $exclusive) {
+        if (in_array($exclusive, $pumpTypes, true)) {
+            $pumpTypes = [$exclusive];
+            break;
+        }
+    }
+    $pumpType = implode(',', $pumpTypes);
 
     if ($coverage !== 'yes') {
         // Benefit flow saves "couldn't find a dollar amount" as unclear + noAmount.
@@ -701,6 +744,8 @@ function bbgc_validate_response($journey, $params, $isUpdate)
         'Spectra' => 'spectra',
         'Philips Avent' => 'philips_avent',
         'Lansinoh' => 'lansinoh',
+        'EUFY' => 'eufy',
+        'Eufy' => 'eufy',
         'Elvie' => 'elvie',
         'Willow' => 'willow',
         'Other' => 'other',
@@ -856,14 +901,16 @@ function bbgc_rest_save_response($request)
     if ($journey instanceof WP_REST_Response) {
         return $journey;
     }
-    if (!$journey->insurer_id) {
-        return bbgc_rest_error('insurer', 'Choose an insurance company before finishing.', 400);
-    }
     $params = $request->get_json_params();
     if (!is_array($params)) {
         return bbgc_rest_error('invalid', 'The guide could not read these answers.', 400);
     }
-    $key = isset($params['idempotencyKey']) ? sanitize_text_field($params['idempotencyKey']) : '';
+    // People without an extended health plan skip the insurer question.
+    $noPlan = isset($params['groupPlan']) && sanitize_key($params['groupPlan']) === 'no';
+    if (!$journey->insurer_id && !$noPlan) {
+        return bbgc_rest_error('insurer', 'Choose an insurance company before finishing.', 400);
+    }
+    $key =isset($params['idempotencyKey']) ? sanitize_text_field($params['idempotencyKey']) : '';
     if (!wp_is_uuid($key)) {
         return bbgc_rest_error('idempotency', 'Refresh the page and finish again.', 400);
     }
@@ -902,7 +949,7 @@ function bbgc_rest_save_response($request)
     unset($clean['brands'], $clean['suggestion']);
     $now = bbgc_now();
     $clean['journey_id'] = (int) $journey->id;
-    $clean['insurer_id'] = (int) $journey->insurer_id;
+    $clean['insurer_id'] = ($clean['group_plan'] === 'no' || !$journey->insurer_id) ? null : (int) $journey->insurer_id;
     $clean['idempotency_key'] = $key;
     $clean['consent_at'] = $now;
     $clean['submitted_at'] = $now;
@@ -970,6 +1017,13 @@ function bbgc_rest_update_response($request)
     $brands = $clean['brands'];
     $suggestion = $clean['suggestion'];
     unset($clean['brands'], $clean['suggestion']);
+    if ($clean['group_plan'] === 'no') {
+        $clean['insurer_id'] = null;
+    } elseif ($journey->insurer_id) {
+        $clean['insurer_id'] = (int) $journey->insurer_id;
+    } elseif (!$current->insurer_id) {
+        return bbgc_rest_error('insurer', 'Choose an insurance company before finishing.', 400);
+    }
     $clean['updated_at'] = bbgc_now();
     $clean['row_version'] = (int) $current->row_version + 1;
     $wpdb->query('START TRANSACTION');
