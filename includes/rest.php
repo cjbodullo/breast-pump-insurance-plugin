@@ -301,7 +301,7 @@ function bbgc_purchase_incentive_labels()
         'lower_price' => 'Lower price than other retailers',
         'free_shipping' => 'Free shipping',
         'fast_delivery' => 'Fast delivery',
-        'free_products' => 'Free baby products with purchase',
+        'free_products' => '$75 worth of free baby products with purchase',
         'insurance_help' => 'Assistance with group insurance reimbursement',
         'service_warranty' => 'Reliable customer service and warranty support',
         'prefer_usual_retailer' => 'I would still prefer to purchase from my usual retailer',
